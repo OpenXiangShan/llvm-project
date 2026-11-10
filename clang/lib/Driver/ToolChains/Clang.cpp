@@ -2908,6 +2908,41 @@ static void CollectArgsForIntegratedAssembler(Compilation &C,
   }
 }
 
+/// Return an empty string if `-fveclib=libmvec` can be used for the RISC-V
+/// target selected by \p Args and \p Triple, or a human-readable reason why it
+/// cannot. All reasons are string literals, so the result is always valid.
+///
+/// The libmvec vector functions used here are the ones exported by the GNU C
+/// Library for RV64. They require the V extension (RVV 1.0) and the lp64d ABI;
+/// accepting a target without them would either emit calls with an
+/// incompatible calling convention or fail to resolve the vector symbols, so
+/// reject such targets instead of silently ignoring the option.
+static StringRef getRISCVLibmvecUnsupportedReason(const ArgList &Args,
+                                                  const llvm::Triple &Triple) {
+  if (!Triple.isRISCV64())
+    return "requires a 64-bit (RV64) target";
+  if (!Triple.isLittleEndian())
+    return "requires a little-endian target";
+  if (!Triple.isOSLinux() || Triple.isAndroid() || Triple.isMusl())
+    return "requires a Linux target using the GNU C library";
+  if (riscv::getRISCVABI(Args, Triple) != "lp64d")
+    return "requires the 'lp64d' ABI";
+
+  // The driver default for riscv64-linux is rv64imafdc, which has no V; using
+  // the driver-computed -march here keeps this check consistent with the
+  // -target-feature flags that are actually passed to the backend, including
+  // the case where -march is not specified at all.
+  std::string Arch = riscv::getRISCVArch(Args, Triple);
+  auto ISAInfo = llvm::RISCVISAInfo::parseArchString(
+      Arch, /*EnableExperimentalExtensions=*/true);
+  // If -march itself is invalid, leave the diagnostic to the regular -march
+  // checking code. Only 'v' implies the full RVV 1.0 feature set; a target
+  // with just a Zve* subset cannot provide the libmvec ABI.
+  if (errorToBool(ISAInfo.takeError()) || !(*ISAInfo)->hasExtension("v"))
+    return "requires the 'V' extension (RVV 1.0)";
+  return {};
+}
+
 static void RenderFloatingPointOptions(const ToolChain &TC, const Driver &D,
                                        bool OFastEnabled, const ArgList &Args,
                                        ArgStringList &CmdArgs,
@@ -5968,12 +6003,20 @@ void Clang::ConstructJob(Compilation &C, const JobAction &JA,
         D.Diag(diag::err_drv_unsupported_opt_for_target)
             << Name << Triple.getArchName();
     } else if (Name == "libmvec") {
-      if (Triple.getArch() != llvm::Triple::x86 &&
-          Triple.getArch() != llvm::Triple::x86_64 &&
-          Triple.getArch() != llvm::Triple::aarch64 &&
-          Triple.getArch() != llvm::Triple::aarch64_be)
+      if (Triple.isRISCV()) {
+        // RISC-V libmvec is supported for RV64 Linux (glibc) with the lp64d
+        // ABI and RVV 1.0; report the missing requirement otherwise.
+        if (StringRef Reason = getRISCVLibmvecUnsupportedReason(Args, Triple);
+            !Reason.empty())
+          D.Diag(diag::err_drv_riscv_libmvec_unsupported)
+              << Triple.getTriple() << Reason;
+      } else if (Triple.getArch() != llvm::Triple::x86 &&
+                 Triple.getArch() != llvm::Triple::x86_64 &&
+                 Triple.getArch() != llvm::Triple::aarch64 &&
+                 Triple.getArch() != llvm::Triple::aarch64_be) {
         D.Diag(diag::err_drv_unsupported_opt_for_target)
             << Name << Triple.getArchName();
+      }
     } else if (Name == "SLEEF" || Name == "ArmPL") {
       if (Triple.getArch() != llvm::Triple::aarch64 &&
           Triple.getArch() != llvm::Triple::aarch64_be && !Triple.isRISCV64())

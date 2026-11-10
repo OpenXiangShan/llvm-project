@@ -26,6 +26,7 @@
 #include "llvm/Analysis/TargetTransformInfo.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/Analysis/VectorUtils.h"
+#include "llvm/IR/CallingConv.h"
 #include "llvm/IR/Dominators.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/PatternMatch.h"
@@ -1362,6 +1363,24 @@ bool LoopVectorizationLegality::blockNeedsPredication(
   return LoopAccessInfo::blockNeedsPredication(BB, TheLoop, DT);
 }
 
+/// Returns true if \p CI has unmasked vector function ABI mappings for the
+/// RISC-V libmvec extension, recognized by the RISC-V vector calling
+/// convention of the declared vector function. Other vector libraries
+/// (SLEEF, SVML, x86 libmvec, ...) may also register unmasked-only mappings,
+/// so they are intentionally not matched here to keep their predication
+/// behavior unchanged.
+static bool hasUnmaskedRISCVLibmvecMapping(const CallInst &CI) {
+  for (const VFInfo &Info : VFDatabase::getMappings(CI)) {
+    if (Info.ISA != VFISAKind::RVV || Info.isMasked())
+      continue;
+    const Function *Variant = CI.getModule()->getFunction(Info.VectorName);
+    if (Variant &&
+        Variant->getCallingConv() == CallingConv::RISCV_VectorCall)
+      return true;
+  }
+  return false;
+}
+
 bool LoopVectorizationLegality::blockCanBePredicated(
     BasicBlock *BB, SmallPtrSetImpl<Value *> &SafePtrs,
     SmallPtrSetImpl<const Instruction *> &MaskedOp) const {
@@ -1383,11 +1402,23 @@ bool LoopVectorizationLegality::blockCanBePredicated(
     // if we end up scalarizing due to the cost model calculations.
     // TODO: Allow other calls if they have appropriate attributes... readonly
     // and argmemonly?
-    if (CallInst *CI = dyn_cast<CallInst>(&I))
+    if (CallInst *CI = dyn_cast<CallInst>(&I)) {
       if (VFDatabase::hasMaskedVariant(*CI)) {
         MaskedOp.insert(CI);
         continue;
       }
+      // Unmasked-only RISC-V libmvec variants cannot be predicated: the
+      // unmasked vector function would be executed with poison values from the
+      // inactive lanes, while its ABI only guarantees unmasked full-lane
+      // execution (e.g. it may raise floating point exceptions for lanes it
+      // was not supposed to compute). Reject predication so the loop either
+      // gets a scalar epilogue or is not if-converted, instead of emitting a
+      // masked call to an unmasked-only vector function. Mappings of other
+      // vector libraries, which also have unmasked-only entries, keep their
+      // previous predication behavior.
+      if (hasUnmaskedRISCVLibmvecMapping(*CI))
+        return false;
+    }
 
     // Loads are handled via masking (or speculated if safe to do so.)
     if (auto *LI = dyn_cast<LoadInst>(&I)) {

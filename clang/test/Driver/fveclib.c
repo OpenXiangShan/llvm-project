@@ -10,6 +10,19 @@
 // RUN: %clang -### -c --target=aarch64 -fveclib=ArmPL %s 2>&1 | FileCheck --check-prefix=CHECK-ARMPL %s
 // RUN: not %clang -c -fveclib=something %s 2>&1 | FileCheck --check-prefix=CHECK-INVALID %s
 
+/* RISC-V libmvec: RV64 Linux (glibc) with lp64d and RVV 1.0 only. */
+// RUN: %clang -### -c --target=riscv64-unknown-linux-gnu -fveclib=libmvec -march=rv64gcv %s 2>&1 | FileCheck --check-prefix=CHECK-LIBMVEC-RISCV %s
+// RUN: %clang -### -c --target=riscv64-unknown-linux-gnu -fveclib=libmvec -march=rv64gcv -mabi=lp64d %s 2>&1 | FileCheck --check-prefix=CHECK-LIBMVEC-RISCV-ABI %s
+// RUN: %clang -### --target=riscv64-unknown-linux-gnu -fveclib=libmvec -flto -march=rv64gcv %s 2>&1 | FileCheck --check-prefix=CHECK-LTO-LIBMVEC-RISCV %s
+// RUN: not %clang -### -c --target=riscv64-unknown-linux-gnu -fveclib=libmvec %s 2>&1 | FileCheck --check-prefix=CHECK-LIBMVEC-RISCV-NO-MARCH %s
+// RUN: not %clang -### -c --target=riscv64-unknown-linux-gnu -fveclib=libmvec -march=rv64gc %s 2>&1 | FileCheck --check-prefix=CHECK-LIBMVEC-RISCV-NO-V %s
+// RUN: not %clang -### -c --target=riscv64-unknown-linux-gnu -fveclib=libmvec -march=rv64gc_zve64d %s 2>&1 | FileCheck --check-prefix=CHECK-LIBMVEC-RISCV-ZVE-ONLY %s
+// RUN: not %clang -### -c --target=riscv64-unknown-linux-gnu -fveclib=libmvec -march=rv64gcv -mabi=lp64 %s 2>&1 | FileCheck --check-prefix=CHECK-LIBMVEC-RISCV-BAD-ABI %s
+// RUN: not %clang -### -c --target=riscv32-unknown-linux-gnu -fveclib=libmvec -march=rv32gcv %s 2>&1 | FileCheck --check-prefix=CHECK-LIBMVEC-RISCV32 %s
+// RUN: not %clang -### -c --target=riscv64-unknown-elf -fveclib=libmvec -march=rv64gcv %s 2>&1 | FileCheck --check-prefix=CHECK-LIBMVEC-RISCV-NON-LINUX %s
+// RUN: not %clang -### -c --target=riscv64-unknown-linux-musl -fveclib=libmvec -march=rv64gcv %s 2>&1 | FileCheck --check-prefix=CHECK-LIBMVEC-RISCV-MUSL %s
+// RUN: not %clang -### -c --target=riscv64be-unknown-linux-gnu -fveclib=libmvec -march=rv64gcv %s 2>&1 | FileCheck --check-prefix=CHECK-LIBMVEC-RISCV-BIG-ENDIAN %s
+
 // CHECK-NOLIB: "-fveclib=none"
 // CHECK-ACCELERATE: "-fveclib=Accelerate"
 // CHECK-libmvec: "-fveclib=libmvec"
@@ -20,6 +33,26 @@
 // CHECK-SLEEF: "-fveclib=SLEEF"
 // CHECK-SLEEF-RISCV: "-fveclib=SLEEF"
 // CHECK-ARMPL: "-fveclib=ArmPL"
+
+// RISC-V libmvec: no implicit -fno-math-errno or fast-math, and the actual
+// backend flags must select RVV and the lp64d ABI.
+// CHECK-LIBMVEC-RISCV: "-fveclib=libmvec"
+// CHECK-LIBMVEC-RISCV-NOT: "-fno-math-errno"
+// CHECK-LIBMVEC-RISCV-NOT: "-ffast-math"
+// CHECK-LIBMVEC-RISCV: "-fmath-errno"
+// CHECK-LIBMVEC-RISCV: "-target-feature" "+v"
+// CHECK-LIBMVEC-RISCV: "-target-abi" "lp64d"
+// CHECK-LIBMVEC-RISCV-ABI: "-fveclib=libmvec"
+// CHECK-LIBMVEC-RISCV-ABI: "-target-abi" "lp64d"
+// CHECK-LTO-LIBMVEC-RISCV: "-plugin-opt=-vector-library=LIBMVEC"
+// CHECK-LIBMVEC-RISCV-NO-MARCH: error: '-fveclib=libmvec' is not supported for target 'riscv64-unknown-linux-gnu': requires the 'V' extension (RVV 1.0)
+// CHECK-LIBMVEC-RISCV-NO-V: error: '-fveclib=libmvec' is not supported for target 'riscv64-unknown-linux-gnu': requires the 'V' extension (RVV 1.0)
+// CHECK-LIBMVEC-RISCV-ZVE-ONLY: error: '-fveclib=libmvec' is not supported for target 'riscv64-unknown-linux-gnu': requires the 'V' extension (RVV 1.0)
+// CHECK-LIBMVEC-RISCV-BAD-ABI: error: '-fveclib=libmvec' is not supported for target 'riscv64-unknown-linux-gnu': requires the 'lp64d' ABI
+// CHECK-LIBMVEC-RISCV32: error: '-fveclib=libmvec' is not supported for target 'riscv32-unknown-linux-gnu': requires a 64-bit (RV64) target
+// CHECK-LIBMVEC-RISCV-NON-LINUX: error: '-fveclib=libmvec' is not supported for target '{{.*}}': requires a Linux target using the GNU C library
+// CHECK-LIBMVEC-RISCV-MUSL: error: '-fveclib=libmvec' is not supported for target '{{.*}}': requires a Linux target using the GNU C library
+// CHECK-LIBMVEC-RISCV-BIG-ENDIAN: error: '-fveclib=libmvec' is not supported for target '{{.*}}': requires a little-endian target
 
 // CHECK-INVALID: error: invalid value 'something' in '-fveclib=something'
 

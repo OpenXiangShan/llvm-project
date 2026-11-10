@@ -35,6 +35,8 @@ def err_drv_invalid_riscv_cpu_name_for_target : Error<
   "cpu '%0' does not support rv%select{32|64}1">;
 def err_drv_invalid_riscv_mtune_string : Error<
   "invalid %select{-mtune|tune feature}0 string '%1': %2">;
+def err_drv_riscv_libmvec_unsupported : Error<
+  "'-fveclib=libmvec' is not supported for target '%0': %1">;
 def warn_drv_invalid_arch_name_with_suggestion : Warning<
   "ignoring invalid /arch: argument '%0'; for %select{64|32}1-bit expected one of %2">,
   InGroup<UnusedCommandLineArgument>;

@@ -176,6 +176,14 @@ static constexpr char const *_LLVM_Scalarize_ = "_LLVM_Scalarize_";
 /// * x86 (libmvec): https://sourceware.org/glibc/wiki/libmvec and
 ///  https://sourceware.org/glibc/wiki/libmvec?action=AttachFile&do=view&target=VectorABI.txt
 ///
+/// * RISC-V: the extended
+///  `_ZGVr<lmul><mask><vlen><parameters>_<scalarname>[(<redirection>)]`
+///  mangling, where `<lmul>` is the vector register group multiplier. The
+///  scalable VF is derived from `<lmul>`, the widest scalar element type and
+///  the RISC-V definition of vscale (VLEN / 64). The legacy SLEEF RISC-V
+///  mangling `_ZGVr<mask><vlen>...` has no `<lmul>` token and keeps the
+///  original SVE-style scalable semantics.
+///
 /// \param MangledName -> input string in the format
 /// _ZGV<isa><mask><vlen><parameters>_<scalarname>[(<redirection>)].
 /// \param FTy -> FunctionType of the scalar function which we're trying to find

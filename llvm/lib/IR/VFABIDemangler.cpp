@@ -56,6 +56,53 @@ static ParseRet tryParseISA(StringRef &MangledName, VFISAKind &ISA) {
   return ParseRet::OK;
 }
 
+/// Extracts the optional `<lmul>` information from the mangled string of a
+/// RISC-V vector function, and sets `LMUL` accordingly. The extended RISC-V
+/// mangling is:
+///
+///   _ZGVr<lmul><mask><vlen><parameters>_<scalarname>
+///
+/// where `<lmul>` is the LMUL (register group multiplier) of the vector
+/// function. Only the architectural values 1, 2, 4 and 8 are accepted. This
+/// is an extension of the legacy SLEEF RISC-V mangling
+///
+///   _ZGVr<mask><vlen><parameters>_<scalarname>
+///
+/// which has no LMUL token and keeps its original SVE-style scalable
+/// semantics. On success, the `<lmul>` token is removed from `MangledName`.
+static ParseRet tryParseLMUL(StringRef &MangledName, VFISAKind ISA,
+                             std::optional<unsigned> &LMUL) {
+  LMUL = std::nullopt;
+  if (ISA != VFISAKind::RVV)
+    return ParseRet::None;
+
+  // The legacy RISC-V mangling starts the mask token right after the ISA
+  // token, so only a leading digit starts the extended form.
+  if (MangledName.empty() || MangledName.front() < '0' ||
+      MangledName.front() > '9')
+    return ParseRet::None;
+
+  unsigned ParsedLMUL = 0;
+  if (MangledName.consumeInteger(10, ParsedLMUL))
+    return ParseRet::Error;
+
+  // RISC-V vector register groups are defined for LMUL = 1, 2, 4 and 8 only.
+  // Reject zero, other integers and values that would overflow the LMUL-based
+  // vector length computation.
+  switch (ParsedLMUL) {
+  case 1:
+  case 2:
+  case 4:
+  case 8:
+    break;
+  default:
+    return ParseRet::Error;
+  }
+
+  LMUL = ParsedLMUL;
+  return ParseRet::OK;
+}
+
 /// Extracts the `<mask>` information from the mangled string, and
 /// sets `IsMasked` accordingly. If successful, the <mask> token is removed
 /// from the input string `MangledName`.
@@ -299,9 +346,10 @@ static ParseRet tryParseAlign(StringRef &ParseString, Align &Alignment) {
 // Returns the 'natural' VF for a given scalar element type, based on the
 // current architecture.
 //
-// For SVE (currently the only scalable architecture with a defined name
-// mangling), we assume a minimum vector size of 128b and return a VF based on
-// the number of elements of the given type which would fit in such a vector.
+// For SVE, and for the legacy SLEEF RISC-V mangling that reuses the same
+// convention, we assume a minimum vector size of 128b and return a VF based
+// on the number of elements of the given type which would fit in such a
+// vector.
 static std::optional<ElementCount> getElementCountForTy(const VFISAKind ISA,
                                                         const Type *Ty) {
   assert((ISA == VFISAKind::SVE || ISA == VFISAKind::RVV) &&
@@ -319,21 +367,57 @@ static std::optional<ElementCount> getElementCountForTy(const VFISAKind ISA,
   return std::nullopt;
 }
 
+// Returns the number of vector elements per vscale for a RISC-V vector
+// register group with the given \p LMUL and scalar element type \p Ty.
+//
+// LLVM defines the RISC-V vscale as VLEN / 64, i.e. one vscale unit is 64
+// bits of vector length. A group of \p LMUL registers therefore holds
+// LMUL * 64 / SEW elements per vscale.
+static std::optional<ElementCount>
+getRVVLMULElementCount(const Type *Ty, unsigned LMUL) {
+  unsigned ElementBits;
+  if (Ty->isIntegerTy(64) || Ty->isDoubleTy() || Ty->isPointerTy())
+    ElementBits = 64;
+  else if (Ty->isIntegerTy(32) || Ty->isFloatTy())
+    ElementBits = 32;
+  else if (Ty->isIntegerTy(16) || Ty->is16bitFPTy())
+    ElementBits = 16;
+  else if (Ty->isIntegerTy(8))
+    ElementBits = 8;
+  else
+    return std::nullopt;
+
+  assert(ElementBits <= 64 && 64 % ElementBits == 0 &&
+         "Unexpected RISC-V element width");
+  return ElementCount::getScalable(LMUL * (64 / ElementBits));
+}
+
 // Extract the VectorizationFactor from a given function signature, based
 // on the widest scalar element types that will become vector parameters.
+//
+// When \p LMUL is set, the RISC-V LMUL-based decoding is used instead of the
+// SVE-style element-width decoding. The two schemes differ: for SVE a scalable
+// vector of doubles has VF <vscale x 2 x double>, while an LMUL=1 RISC-V
+// vector of doubles has VF <vscale x 1 x double>.
 static std::optional<ElementCount>
 getScalableECFromSignature(const FunctionType *Signature, const VFISAKind ISA,
-                           const SmallVectorImpl<VFParameter> &Params) {
+                           const SmallVectorImpl<VFParameter> &Params,
+                           std::optional<unsigned> LMUL = std::nullopt) {
   // Start with a very wide EC and drop when we find smaller ECs based on type.
   ElementCount MinEC =
       ElementCount::getScalable(std::numeric_limits<unsigned int>::max());
+  auto GetEC = [&](const Type *Ty) -> std::optional<ElementCount> {
+    if (LMUL)
+      return getRVVLMULElementCount(Ty, *LMUL);
+    return getElementCountForTy(ISA, Ty);
+  };
   for (auto &Param : Params) {
     // Only vector parameters are used when determining the VF; uniform or
     // linear are left as scalars, so do not affect VF.
     if (Param.ParamKind == VFParamKind::Vector) {
       Type *PTy = Signature->getParamType(Param.ParamPos);
 
-      std::optional<ElementCount> EC = getElementCountForTy(ISA, PTy);
+      std::optional<ElementCount> EC = GetEC(PTy);
       // If we have an unknown scalar element type we can't find a reasonable
       // VF.
       if (!EC)
@@ -354,7 +438,7 @@ getScalableECFromSignature(const FunctionType *Signature, const VFISAKind ISA,
       return std::nullopt;
 
     for (Type *RetTy : getContainedTypes(RetTy)) {
-      std::optional<ElementCount> ReturnEC = getElementCountForTy(ISA, RetTy);
+      std::optional<ElementCount> ReturnEC = GetEC(RetTy);
       // If we have an unknown scalar element type we can't find a reasonable
       // VF.
       if (!ReturnEC)
@@ -367,7 +451,8 @@ getScalableECFromSignature(const FunctionType *Signature, const VFISAKind ISA,
   // The SVE Vector function call ABI bases the VF on the widest element types
   // present, and vector arguments containing types of that width are always
   // considered to be packed. Arguments with narrower elements are considered
-  // to be unpacked.
+  // to be unpacked. For RISC-V LMUL decoding the same "smallest EC wins" rule
+  // keeps all vector operands consistent.
   if (MinEC.getKnownMinValue() < std::numeric_limits<unsigned int>::max())
     return MinEC;
 
@@ -392,6 +477,11 @@ std::optional<VFInfo> VFABI::tryDemangleForVFABI(StringRef MangledName,
   // values.
   VFISAKind ISA;
   if (tryParseISA(MangledName, ISA) != ParseRet::OK)
+    return std::nullopt;
+
+  // Extract the optional RISC-V <lmul> token.
+  std::optional<unsigned> LMUL;
+  if (tryParseLMUL(MangledName, ISA, LMUL) == ParseRet::Error)
     return std::nullopt;
 
   // Extract <mask>.
@@ -447,7 +537,7 @@ std::optional<VFInfo> VFABI::tryDemangleForVFABI(StringRef MangledName,
   // demangled parameter types and the scalar function signature.
   std::optional<ElementCount> EC;
   if (ParsedVF.second) {
-    EC = getScalableECFromSignature(FTy, ISA, Parameters);
+    EC = getScalableECFromSignature(FTy, ISA, Parameters, LMUL);
     if (!EC)
       return std::nullopt;
   } else

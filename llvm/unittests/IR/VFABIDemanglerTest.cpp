@@ -308,6 +308,131 @@ TEST_F(VFABIParserTest, ParseFixedWidthSVE) {
   EXPECT_EQ(VectorName, "vector_foo");
 }
 
+TEST_F(VFABIParserTest, RVVLMULScalableDouble) {
+  EXPECT_TRUE(invokeParser("_ZGVr1Nxv_log", "double(double)"));
+  EXPECT_EQ(ISA, VFISAKind::RVV);
+  EXPECT_FALSE(isMasked());
+  EXPECT_EQ(VF, ElementCount::getScalable(1));
+  EXPECT_EQ(Parameters.size(), (unsigned)1);
+  EXPECT_EQ(Parameters[0], VFParameter({0, VFParamKind::Vector}));
+  EXPECT_EQ(ScalarName, "log");
+  EXPECT_EQ(VectorName, "_ZGVr1Nxv_log");
+  EXPECT_EQ(
+      getFunctionType(),
+      FunctionType::get(
+          VectorType::get(Type::getDoubleTy(Ctx), ElementCount::getScalable(1)),
+          {VectorType::get(Type::getDoubleTy(Ctx),
+                           ElementCount::getScalable(1))},
+          false));
+
+  EXPECT_TRUE(invokeParser("_ZGVr2Nxv_log", "double(double)"));
+  EXPECT_EQ(ISA, VFISAKind::RVV);
+  EXPECT_FALSE(isMasked());
+  EXPECT_EQ(VF, ElementCount::getScalable(2));
+  EXPECT_EQ(
+      getFunctionType(),
+      FunctionType::get(
+          VectorType::get(Type::getDoubleTy(Ctx), ElementCount::getScalable(2)),
+          {VectorType::get(Type::getDoubleTy(Ctx),
+                           ElementCount::getScalable(2))},
+          false));
+}
+
+TEST_F(VFABIParserTest, RVVLMULScalableFloat) {
+  EXPECT_TRUE(invokeParser("_ZGVr1Nxv_expf", "float(float)"));
+  EXPECT_EQ(ISA, VFISAKind::RVV);
+  EXPECT_EQ(VF, ElementCount::getScalable(2));
+  EXPECT_EQ(
+      getFunctionType(),
+      FunctionType::get(
+          VectorType::get(Type::getFloatTy(Ctx), ElementCount::getScalable(2)),
+          {VectorType::get(Type::getFloatTy(Ctx),
+                           ElementCount::getScalable(2))},
+          false));
+
+  EXPECT_TRUE(invokeParser("_ZGVr2Nxv_expf", "float(float)"));
+  EXPECT_EQ(ISA, VFISAKind::RVV);
+  EXPECT_EQ(VF, ElementCount::getScalable(4));
+  EXPECT_EQ(
+      getFunctionType(),
+      FunctionType::get(
+          VectorType::get(Type::getFloatTy(Ctx), ElementCount::getScalable(4)),
+          {VectorType::get(Type::getFloatTy(Ctx),
+                           ElementCount::getScalable(4))},
+          false));
+}
+
+TEST_F(VFABIParserTest, RVVLMULScalablePow) {
+  EXPECT_TRUE(invokeParser("_ZGVr1Nxvv_pow", "double(double, double)"));
+  EXPECT_EQ(ISA, VFISAKind::RVV);
+  EXPECT_EQ(VF, ElementCount::getScalable(1));
+  EXPECT_EQ(Parameters.size(), (unsigned)2);
+  EXPECT_EQ(Parameters[0], VFParameter({0, VFParamKind::Vector}));
+  EXPECT_EQ(Parameters[1], VFParameter({1, VFParamKind::Vector}));
+  EXPECT_EQ(ScalarName, "pow");
+  EXPECT_EQ(VectorName, "_ZGVr1Nxvv_pow");
+
+  EXPECT_TRUE(invokeParser("_ZGVr2Nxvv_pow", "double(double, double)"));
+  EXPECT_EQ(VF, ElementCount::getScalable(2));
+}
+
+TEST_F(VFABIParserTest, RVVLMULScalableMasked) {
+  EXPECT_TRUE(invokeParser("_ZGVr1Mxv_log", "double(double)"));
+  EXPECT_EQ(ISA, VFISAKind::RVV);
+  EXPECT_TRUE(isMasked());
+  EXPECT_EQ(VF, ElementCount::getScalable(1));
+  EXPECT_EQ(Parameters.size(), (unsigned)2);
+  EXPECT_EQ(Parameters[0], VFParameter({0, VFParamKind::Vector}));
+  EXPECT_EQ(Parameters[1], VFParameter({1, VFParamKind::GlobalPredicate}));
+}
+
+TEST_F(VFABIParserTest, RVVLMULScalableRedirection) {
+  EXPECT_TRUE(invokeParser("_ZGVr2Nxv_log(_ZGV2Nxv_log)", "double(double)"));
+  EXPECT_EQ(ISA, VFISAKind::RVV);
+  EXPECT_EQ(VF, ElementCount::getScalable(2));
+  EXPECT_EQ(ScalarName, "log");
+  EXPECT_EQ(VectorName, "_ZGV2Nxv_log");
+  EXPECT_EQ(
+      getFunctionType(),
+      FunctionType::get(
+          VectorType::get(Type::getDoubleTy(Ctx), ElementCount::getScalable(2)),
+          {VectorType::get(Type::getDoubleTy(Ctx),
+                           ElementCount::getScalable(2))},
+          false));
+}
+
+// The legacy SLEEF RISC-V mangling has no LMUL token and must keep its
+// SVE-style (128-bit minimum) scalable semantics.
+TEST_F(VFABIParserTest, RVVLegacyScalableSemanticsPreserved) {
+  EXPECT_TRUE(invokeParser("_ZGVrNxv_log", "double(double)"));
+  EXPECT_EQ(ISA, VFISAKind::RVV);
+  EXPECT_EQ(VF, ElementCount::getScalable(2));
+  EXPECT_EQ(VectorName, "_ZGVrNxv_log");
+
+  EXPECT_TRUE(invokeParser("_ZGVrNxv_logf", "float(float)"));
+  EXPECT_EQ(VF, ElementCount::getScalable(4));
+
+  EXPECT_TRUE(invokeParser("_ZGVrN2v_log", "double(double)"));
+  EXPECT_EQ(VF, ElementCount::getFixed(2));
+}
+
+TEST_F(VFABIParserTest, RVVLMULValidity) {
+  // LMUL 4 and 8 are valid register groups.
+  EXPECT_TRUE(invokeParser("_ZGVr4Nxv_log", "double(double)"));
+  EXPECT_EQ(VF, ElementCount::getScalable(4));
+  EXPECT_TRUE(invokeParser("_ZGVr8Nxv_log", "double(double)"));
+  EXPECT_EQ(VF, ElementCount::getScalable(8));
+  EXPECT_TRUE(invokeParser("_ZGVr8Nxv_logf", "float(float)"));
+  EXPECT_EQ(VF, ElementCount::getScalable(16));
+
+  // LMUL 0, non-power-of-two and larger values are not part of the ABI and
+  // must not overflow the LMUL-based vector length computation.
+  EXPECT_FALSE(invokeParser("_ZGVr0Nxv_log", "double(double)"));
+  EXPECT_FALSE(invokeParser("_ZGVr3Nxv_log", "double(double)"));
+  EXPECT_FALSE(invokeParser("_ZGVr16Nxv_log", "double(double)"));
+  EXPECT_FALSE(invokeParser("_ZGVr4294967295Nxv_log", "double(double)"));
+}
+
 TEST_F(VFABIParserTest, NotAVectorFunctionABIName) {
   // Vector names should start with `_ZGV`.
   EXPECT_FALSE(invokeParser("ZGVnN2v_foo"));

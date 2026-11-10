@@ -8,6 +8,7 @@
 
 #include "llvm/Analysis/TargetLibraryInfo.h"
 #include "llvm/AsmParser/Parser.h"
+#include "llvm/IR/CallingConv.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
@@ -732,4 +733,98 @@ protected:
 TEST_F(TLITestAarch64, TestFrem) {
   EXPECT_EQ(getScalarName(Instruction::FRem, Type::getDoubleTy(Ctx)), "fmod");
   EXPECT_EQ(getScalarName(Instruction::FRem, Type::getFloatTy(Ctx)), "fmodf");
+}
+
+TEST(TargetLibraryInfoVectorTest, RISCV64LibmvecScalableMappings) {
+  TargetLibraryInfoImpl TLII(Triple("riscv64-unknown-linux-gnu"),
+                             VectorLibrary::LIBMVEC);
+
+  auto CheckMapping = [&](StringRef ScalarName, ElementCount VF,
+                          StringRef ExpectedVectorName) {
+    const VecDesc *VD = TLII.getVectorMappingInfo(ScalarName, VF,
+                                                  /*Masked=*/false);
+    EXPECT_NE(VD, nullptr) << ScalarName << " VF=" << VF.getKnownMinValue()
+                           << (VF.isScalable() ? "x" : "");
+    if (!VD)
+      return;
+    EXPECT_EQ(VD->getVectorFnName(), ExpectedVectorName);
+    EXPECT_EQ(VD->getCallingConv(), CallingConv::RISCV_VectorCall);
+    // The legacy SLEEF-only scalable VF decoding must not leak into the
+    // RISC-V libmvec mappings: VF are derived from LMUL and vscale = VLEN/64.
+    EXPECT_EQ(VD->getVectorizationFactor(), VF);
+  };
+
+  // Double: LMUL 1 -> scalable 1, LMUL 2 -> scalable 2.
+  CheckMapping("log", ElementCount::getScalable(1), "_ZGV1Nxv_log");
+  CheckMapping("log", ElementCount::getScalable(2), "_ZGV2Nxv_log");
+  CheckMapping("exp", ElementCount::getScalable(1), "_ZGV1Nxv_exp");
+  CheckMapping("exp", ElementCount::getScalable(2), "_ZGV2Nxv_exp");
+  CheckMapping("sin", ElementCount::getScalable(1), "_ZGV1Nxv_sin");
+  CheckMapping("sin", ElementCount::getScalable(2), "_ZGV2Nxv_sin");
+  CheckMapping("cos", ElementCount::getScalable(1), "_ZGV1Nxv_cos");
+  CheckMapping("cos", ElementCount::getScalable(2), "_ZGV2Nxv_cos");
+  CheckMapping("pow", ElementCount::getScalable(1), "_ZGV1Nxvv_pow");
+  CheckMapping("pow", ElementCount::getScalable(2), "_ZGV2Nxvv_pow");
+
+  // Float: LMUL 1 -> scalable 2, LMUL 2 -> scalable 4.
+  CheckMapping("logf", ElementCount::getScalable(2), "_ZGV1Nxv_logf");
+  CheckMapping("logf", ElementCount::getScalable(4), "_ZGV2Nxv_logf");
+  CheckMapping("expf", ElementCount::getScalable(2), "_ZGV1Nxv_expf");
+  CheckMapping("expf", ElementCount::getScalable(4), "_ZGV2Nxv_expf");
+
+  // Intrinsic spellings used by the vectorizer must be mapped as well.
+  CheckMapping("llvm.log.f64", ElementCount::getScalable(1), "_ZGV1Nxv_log");
+  CheckMapping("llvm.pow.f64", ElementCount::getScalable(2),
+               "_ZGV2Nxvv_pow");
+  CheckMapping("llvm.exp.f32", ElementCount::getScalable(4),
+               "_ZGV2Nxv_expf");
+
+  // Masked variants and private `_len` entries must not be registered.
+  for (StringRef ScalarName : {"log", "exp", "sin", "cos", "pow", "logf",
+                               "expf"}) {
+    for (unsigned VF : {1u, 2u, 4u})
+      EXPECT_EQ(TLII.getVectorMappingInfo(ScalarName,
+                                          ElementCount::getScalable(VF),
+                                          /*Masked=*/true),
+                nullptr)
+          << ScalarName << " must not have a masked scalable mapping";
+    std::string LenName = ScalarName.str() + "_len";
+    EXPECT_EQ(TLII.getVectorMappingInfo(LenName, ElementCount::getScalable(1),
+                                        /*Masked=*/false),
+              nullptr)
+        << ScalarName << "_len must not be registered";
+  }
+
+  // The mapping is RISC-V only.
+  TargetLibraryInfoImpl X86(Triple("x86_64-unknown-linux-gnu"),
+                            VectorLibrary::LIBMVEC);
+  EXPECT_EQ(X86.getVectorMappingInfo("log", ElementCount::getScalable(1),
+                                     /*Masked=*/false),
+            nullptr);
+  TargetLibraryInfoImpl AArch64(Triple("aarch64-unknown-linux-gnu"),
+                                VectorLibrary::LIBMVEC);
+  EXPECT_EQ(AArch64.getVectorMappingInfo("log", ElementCount::getScalable(1),
+                                         /*Masked=*/false),
+            nullptr);
+
+  // The glibc RISC-V symbol set is only available for little-endian Linux
+  // with a GNU environment; bare-metal, musl and Android targets must not
+  // advertise these mappings.
+  for (const char *TripleName :
+       {"riscv64-unknown-none-elf", "riscv64-unknown-linux-musl",
+        "riscv64-unknown-linux-android"}) {
+    TargetLibraryInfoImpl T(Triple(TripleName), VectorLibrary::LIBMVEC);
+    EXPECT_EQ(T.getVectorMappingInfo("log", ElementCount::getScalable(1),
+                                     /*Masked=*/false),
+              nullptr)
+        << TripleName;
+  }
+
+  // The unmasked scalable mappings are the widest scalable VF advertised for
+  // each family; this drives InjectTLIMappings.
+  ElementCount FixedVF, ScalableVF;
+  TLII.getWidestVF("log", FixedVF, ScalableVF);
+  EXPECT_EQ(ScalableVF, ElementCount::getScalable(2));
+  TLII.getWidestVF("logf", FixedVF, ScalableVF);
+  EXPECT_EQ(ScalableVF, ElementCount::getScalable(4));
 }

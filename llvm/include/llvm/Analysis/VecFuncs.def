@@ -497,6 +497,68 @@ TLI_DEFINE_VECFUNC("llvm.tanh.f32", "_ZGVnN4v_tanhf", FIXED(4), NOMASK, "_ZGV_LL
 TLI_DEFINE_VECFUNC("llvm.tanh.f64", "_ZGVsMxv_tanh", SCALABLE(2), MASKED, "_ZGVsMxv", NOCC)
 TLI_DEFINE_VECFUNC("llvm.tanh.f32", "_ZGVsMxv_tanhf", SCALABLE(4), MASKED, "_ZGVsMxv", NOCC)
 
+#elif defined(TLI_DEFINE_LIBMVEC_RISCV_VECFUNCS)
+// GLIBC RISC-V (lp64d) vector math functions.
+//
+// The installed glibc symbols follow the downstream RISC-V vector-function
+// ABI naming `_ZGV<lmul>Nxv_<name>` and `_ZGV<lmul>Nxvv_<name>`, where
+// <lmul> is the vector register group multiplier. The internal VFABI prefix
+// spells the LMUL explicitly (`_ZGVr<lmul>Nxv`) so the vectorization factor
+// can be derived unambiguously, and redirects to the public symbol name.
+//
+// Only the unmasked scalable m1/m2 variants are registered. Masked variants
+// (`_ZGV<lmul>Mxv...`) and the private `_len` entry points are intentionally
+// not advertised, because the vectorizer does not produce calls that satisfy
+// their masked ABI contract.
+//
+// The vectorization factors are derived from the RISC-V definition of vscale
+// (VLEN / 64): double m1 -> <vscale x 1 x double>, double m2 ->
+// <vscale x 2 x double>, float m1 -> <vscale x 2 x float>, float m2 ->
+// <vscale x 4 x float>. The generated declarations use the RISC-V vector
+// calling convention.
+
+// Double log.
+TLI_DEFINE_VECFUNC("log", "_ZGV1Nxv_log", SCALABLE(1), NOMASK, "_ZGVr1Nxv", CallingConv::RISCV_VectorCall)
+TLI_DEFINE_VECFUNC("log", "_ZGV2Nxv_log", SCALABLE(2), NOMASK, "_ZGVr2Nxv", CallingConv::RISCV_VectorCall)
+TLI_DEFINE_VECFUNC("llvm.log.f64", "_ZGV1Nxv_log", SCALABLE(1), NOMASK, "_ZGVr1Nxv", CallingConv::RISCV_VectorCall)
+TLI_DEFINE_VECFUNC("llvm.log.f64", "_ZGV2Nxv_log", SCALABLE(2), NOMASK, "_ZGVr2Nxv", CallingConv::RISCV_VectorCall)
+
+// Double exp.
+TLI_DEFINE_VECFUNC("exp", "_ZGV1Nxv_exp", SCALABLE(1), NOMASK, "_ZGVr1Nxv", CallingConv::RISCV_VectorCall)
+TLI_DEFINE_VECFUNC("exp", "_ZGV2Nxv_exp", SCALABLE(2), NOMASK, "_ZGVr2Nxv", CallingConv::RISCV_VectorCall)
+TLI_DEFINE_VECFUNC("llvm.exp.f64", "_ZGV1Nxv_exp", SCALABLE(1), NOMASK, "_ZGVr1Nxv", CallingConv::RISCV_VectorCall)
+TLI_DEFINE_VECFUNC("llvm.exp.f64", "_ZGV2Nxv_exp", SCALABLE(2), NOMASK, "_ZGVr2Nxv", CallingConv::RISCV_VectorCall)
+
+// Double sin.
+TLI_DEFINE_VECFUNC("sin", "_ZGV1Nxv_sin", SCALABLE(1), NOMASK, "_ZGVr1Nxv", CallingConv::RISCV_VectorCall)
+TLI_DEFINE_VECFUNC("sin", "_ZGV2Nxv_sin", SCALABLE(2), NOMASK, "_ZGVr2Nxv", CallingConv::RISCV_VectorCall)
+TLI_DEFINE_VECFUNC("llvm.sin.f64", "_ZGV1Nxv_sin", SCALABLE(1), NOMASK, "_ZGVr1Nxv", CallingConv::RISCV_VectorCall)
+TLI_DEFINE_VECFUNC("llvm.sin.f64", "_ZGV2Nxv_sin", SCALABLE(2), NOMASK, "_ZGVr2Nxv", CallingConv::RISCV_VectorCall)
+
+// Double cos.
+TLI_DEFINE_VECFUNC("cos", "_ZGV1Nxv_cos", SCALABLE(1), NOMASK, "_ZGVr1Nxv", CallingConv::RISCV_VectorCall)
+TLI_DEFINE_VECFUNC("cos", "_ZGV2Nxv_cos", SCALABLE(2), NOMASK, "_ZGVr2Nxv", CallingConv::RISCV_VectorCall)
+TLI_DEFINE_VECFUNC("llvm.cos.f64", "_ZGV1Nxv_cos", SCALABLE(1), NOMASK, "_ZGVr1Nxv", CallingConv::RISCV_VectorCall)
+TLI_DEFINE_VECFUNC("llvm.cos.f64", "_ZGV2Nxv_cos", SCALABLE(2), NOMASK, "_ZGVr2Nxv", CallingConv::RISCV_VectorCall)
+
+// Double pow (two vector arguments).
+TLI_DEFINE_VECFUNC("pow", "_ZGV1Nxvv_pow", SCALABLE(1), NOMASK, "_ZGVr1Nxvv", CallingConv::RISCV_VectorCall)
+TLI_DEFINE_VECFUNC("pow", "_ZGV2Nxvv_pow", SCALABLE(2), NOMASK, "_ZGVr2Nxvv", CallingConv::RISCV_VectorCall)
+TLI_DEFINE_VECFUNC("llvm.pow.f64", "_ZGV1Nxvv_pow", SCALABLE(1), NOMASK, "_ZGVr1Nxvv", CallingConv::RISCV_VectorCall)
+TLI_DEFINE_VECFUNC("llvm.pow.f64", "_ZGV2Nxvv_pow", SCALABLE(2), NOMASK, "_ZGVr2Nxvv", CallingConv::RISCV_VectorCall)
+
+// Float log.
+TLI_DEFINE_VECFUNC("logf", "_ZGV1Nxv_logf", SCALABLE(2), NOMASK, "_ZGVr1Nxv", CallingConv::RISCV_VectorCall)
+TLI_DEFINE_VECFUNC("logf", "_ZGV2Nxv_logf", SCALABLE(4), NOMASK, "_ZGVr2Nxv", CallingConv::RISCV_VectorCall)
+TLI_DEFINE_VECFUNC("llvm.log.f32", "_ZGV1Nxv_logf", SCALABLE(2), NOMASK, "_ZGVr1Nxv", CallingConv::RISCV_VectorCall)
+TLI_DEFINE_VECFUNC("llvm.log.f32", "_ZGV2Nxv_logf", SCALABLE(4), NOMASK, "_ZGVr2Nxv", CallingConv::RISCV_VectorCall)
+
+// Float exp.
+TLI_DEFINE_VECFUNC("expf", "_ZGV1Nxv_expf", SCALABLE(2), NOMASK, "_ZGVr1Nxv", CallingConv::RISCV_VectorCall)
+TLI_DEFINE_VECFUNC("expf", "_ZGV2Nxv_expf", SCALABLE(4), NOMASK, "_ZGVr2Nxv", CallingConv::RISCV_VectorCall)
+TLI_DEFINE_VECFUNC("llvm.exp.f32", "_ZGV1Nxv_expf", SCALABLE(2), NOMASK, "_ZGVr1Nxv", CallingConv::RISCV_VectorCall)
+TLI_DEFINE_VECFUNC("llvm.exp.f32", "_ZGV2Nxv_expf", SCALABLE(4), NOMASK, "_ZGVr2Nxv", CallingConv::RISCV_VectorCall)
+
 #elif defined(TLI_DEFINE_MASSV_VECFUNCS)
 // IBM MASS library's vector Functions
 

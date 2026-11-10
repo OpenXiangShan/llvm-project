@@ -663,6 +663,13 @@ void RISCVAsmPrinter::emitEndOfAsmFile(Module &M) {
   RISCVTargetStreamer &RTS = getTargetStreamer();
 
   if (TM.getTargetTriple().isOSBinFormatELF()) {
+    // The dynamic linker must know about the vector calling convention even
+    // when the definition is in another object. In particular, a lazy binding
+    // resolver is not required to preserve the vector argument registers.
+    for (const Function &F : M)
+      if (F.isDeclaration() && !F.use_empty() &&
+          F.getCallingConv() == CallingConv::RISCV_VectorCall)
+        RTS.emitDirectiveVariantCC(*getSymbol(&F));
     RTS.finishAttributeSection();
     emitNoteGnuProperty(M);
   }

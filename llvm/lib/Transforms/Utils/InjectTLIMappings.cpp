@@ -126,7 +126,10 @@ static void addMappingsFromTLI(const TargetLibraryInfo &TLI, CallInst &CI) {
          ElementCount::isKnownLE(VF, WidestFixedVF); VF *= 2)
       AddVariantDecl(VF, Predicated);
 
-    for (ElementCount VF = ElementCount::getScalable(2);
+    // Scalable VFs can start at 1: RISC-V maps an LMUL=1 vector of 64-bit
+    // elements to <vscale x 1 x ...>. Fixed VFs start at 2 because a fixed
+    // <2 x ...> is the narrowest useful vector for the libraries we model.
+    for (ElementCount VF = ElementCount::getScalable(1);
          ElementCount::isKnownLE(VF, WidestScalableVF); VF *= 2)
       AddVariantDecl(VF, Predicated);
   }
